@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Kingdom Clash — Rise of Empires</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17271f;color:#fff4d5;font-family:Georgia,serif}
+button,input,select{font:inherit}
+button{background:linear-gradient(#87683b,#50391e);color:#fff4d5;border:1px solid #c4a66a;border-radius:8px;padding:12px;cursor:pointer;touch-action:manipulation}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.4}
+input,select{background:#26372d;color:white;border:1px solid #a88b55;padding:12px;border-radius:8px;width:100%}
+h1,h2,p{margin:8px 0}
+h1{font-size:clamp(35px,8vw,65px);color:#ffdc88;text-shadow:0 4px #49321c}
+small{color:#d2c8ae}
+#home{min-height:100dvh;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at top,#557d53,#17271f 70%);padding:20px}
+.menu{width:440px;text-align:center;background:#17251ee8;border:2px solid #b69b63;border-radius:18px;padding:24px;box-shadow:0 12px 50px #0008}
+.menu button{width:100%;margin-top:10px}
+.crest{font-size:70px}
+#game{display:none;max-width:1100px;margin:auto}
+header{background:#25392c;padding:12px;text-align:center;border-bottom:2px solid #ad905b}
+.stats{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:8px}
+.stats span{background:#14271d;border-radius:7px;padding:7px;font-size:14px}
+nav{display:flex;gap:5px;padding:8px}
+nav button{flex:1}
+nav button.active{background:#517a43}
+canvas{width:100%;display:block;background:#648b45;touch-action:none;border-bottom:2px solid #a28b59}
+#controls{padding:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px}
+.cards button{min-height:75px;font-size:13px}
+.cards strong{display:block;font-size:15px;margin-bottom:5px}
+.panel{background:#263a2d;border:1px solid #63774e;padding:12px;border-radius:10px;margin:10px 0}
+#notice{min-height:32px;text-align:center;color:#ffdc88;padding:8px}
+#log{font-size:13px;color:#b9cbb0;line-height:1.5}
+.bar{height:7px;background:#111;border-radius:8px;overflow:hidden;margin:5px 0}
+.bar i{display:block;height:100%;background:#e5bb65}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="home">
+<div class="menu">
+<div class="crest">🏰</div>
+<h1>Kingdom Clash</h1>
+<p>— RISE OF EMPIRES —</p>
+<p><small>Build. Conquer. Defend. Rule.</small></p>
+<br>
+<select id="mode">
+<option value="duel">1v1 — Duel</option>
+<option value="coop">2v2 — Cooperative</option>
+<option value="teams">2v2 — Rival Teams</option>
+<option value="ffa">4 Kingdom Free-for-All</option>
+</select>
+<button onclick="startSolo()">⚔ Play against AI</button>
+<button onclick="createRoom()">👑 Create Online Match</button>
+<br><br>
+<input id="roomInput" placeholder="Enter friend's room code" maxlength="6">
+<button onclick="joinRoom()">Join Online Match</button>
+<p id="homeStatus"></p>
+<div id="waiting" class="hidden">
+<h2 id="roomLabel"></h2>
+<p id="playerCount"></p>
+<button onclick="launchOnline()">Start Match</button>
+</div>
+</div>
+</div>
+
+<div id="game">
+<header>
+<h2 id="kingdomName">Your Kingdom</h2>
+<div class="stats" id="stats"></div>
+<div id="clock"></div>
+</header>
+<nav>
+<button id="navbase" onclick="screen('base')">🏰 Kingdom</button>
+<button id="navworld" onclick="screen('world')">🗺 World</button>
+<button id="navbattle" onclick="screen('battle')">⚔ Battle</button>
+</nav>
+<canvas id="canvas" width="800" height="510"></canvas>
+<div id="notice"></div>
+<div id="controls"></div>
+<div class="panel" id="log"></div>
+<button onclick="location.reload()">Leave Match</button>
+</div>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import {getAuth,signInAnonymously} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import {getDatabase,ref,set,get,onValue,update,push,runTransaction,remove} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+
+const app=initializeApp({
+apiKey:"AIzaSyBgKDzmx5jNXuj9z945KNefH6LoZdtWeVQ",
+authDomain:"kingdom-clash-4ce2f.firebaseapp.com",
+databaseURL:"https://kingdom-clash-4ce2f-default-rtdb.firebaseio.com",
+projectId:"kingdom-clash-4ce2f",
+storageBucket:"kingdom-clash-4ce2f.firebasestorage.app",
+messagingSenderId:"896924861248",
+appId:"1:896924861248:web:33239e15b3aae1dcfa30a5"
+});
+
+const auth=getAuth(app),db=getDatabase(app);
+const $=id=>document.getElementById(id);
+const canvas=$("canvas"),ctx=canvas.getContext("2d");
+const colors=["#428cdb","#dc5348","#dfad38","#9b69d5"];
+const names=["Azure Kingdom","Crimson Kingdom","Golden Kingdom","Violet Kingdom"];
+const units={
+sword:{name:"Swordsman",icon:"⚔",f:25,g:10,t:1.5,hp:100,dmg:18,range:22,speed:65},
+archer:{name:"Archer",icon:"🏹",f:30,g:20,t:2,hp:65,dmg:15,range:145,speed:53},
+spear:{name:"Spearman",icon:"🔱",f:25,g:15,t:2,hp:110,dmg:17,range:32,speed:55},
+knight:{name:"Knight",icon:"🐎",f:55,g:40,t:3,hp:210,dmg:32,range:25,speed:95,level:2},
+catapult:{name:"Catapult",icon:"🪨",f:75,g:60,t:5,hp:150,dmg:65,range:175,speed:28,level:2},
+guard:{name:"Royal Guard",icon:"🛡",f:65,g:45,t:4,hp:250,dmg:38,range:25,speed:60,level:3}
+};
+const buildings={
+farm:{name:"Farm",icon:"🌾",w:60,g:0,t:8},
+mill:{name:"Lumber Mill",icon:"🪵",w:80,g:0,t:10},
+mine:{name:"Gold Mine",icon:"⛏",w:100,g:0,t:12},
+barracks:{name:"Barracks",icon:"⚔",w:130,g:0,t:15},
+tower:{name:"Watchtower",icon:"🗼",w:120,g:45,t:18},
+wall:{name:"Full Castle Wall",icon:"🧱",w:350,g:150,t:25},
+upgrade:{name:"Upgrade Castle",icon:"🏰",w:300,g:250,f:200,t:25}
+};
+let S=null,me=0,view="base",selected=-1,room=null,host=true,uid=null,online=false;
+let lastBattle="",lastUI=0,lastSync=0,dirty=true,noticeUntil=0;
+let roomData=null;
+const count=p=>p.army.length;
+const land=p=>S.tiles.filter(t=>t.owner===p.id).length;
+const cap=p=>30+5*(land(p)-1)+10*(p.level-1);
+const distance=(a,b)=>Math.abs(a%9-b%9)+Math.abs(Math.floor(a/9)-Math.floor(b/9));
+const allies=(a,b)=>S.players[a].team===S.players[b].team;
+const random=(a,b)=>a+Math.random()*(b-a);
+const time=t=>Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
+function msg(s){$("notice").textContent=s;noticeUntil=Date.now()+4000}
+function log(s){S.logs.unshift(s);S.logs=S.logs.slice(0,6)}
+function makeGame(mode,humanIds){
+const n=mode==="duel"?2:4;
+const homes=[10,70,64,16];
+const tiles=Array.from({length:81},(_,i)=>({
+owner:-1,type:i===40?"stronghold":i%13===0?"ruins":i%7===0?"gold":i%5===0?"forest":"grass"
+}));
+const players=Array.from({length:n},(_,i)=>{
+tiles[homes[i]].owner=i;
+return {id:i,uid:humanIds[i]||"",team:mode==="coop"||mode==="teams"?i%2:i,
+home:homes[i],food:350,wood:400,gold:200,level:1,hp:1800,wall:0,
+farm:1,mill:0,mine:0,barracks:0,tower:0,army:Array(6).fill("sword"),
+train:[],build:[],exp:[],outposts:[],scouts:[],dead:false,rally:0,cooldown:0};
+});
+return {mode,players,tiles,t:0,great:false,battle:null,winner:null,logs:["Your empire awaits."],caravans:[]};
+}
+function normalize(s){
+if(!s)return s;
+s.logs=s.logs||[];s.caravans=s.caravans||[];
+for(const p of s.players)
+for(const k of ["army","train","build","exp","outposts","scouts"])p[k]=p[k]||[];
+if(s.battle)s.battle.units=s.battle.units||[];
+return s;
+}
+function openGame(){
+$("home").style.display="none";
+$("game").style.display="block";
+view="base";dirty=true;renderUI();
+}
+window.startSolo=()=>{
+online=false;host=true;me=0;
+S=makeGame($("mode").value,["local"]);
+openGame();
+};
+async function connect(){
+if(!auth.currentUser)await signInAnonymously(auth);
+uid=auth.currentUser.uid;
+}
+function status(s){$("homeStatus").textContent=s}
+function watchRoom(){
+onValue(ref(db,"rooms/"+room),snap=>{
+roomData=snap.val();
+if(!roomData)return;
+$("playerCount").textContent=Object.keys(roomData.members||{}).length+" players connected";
+if(roomData.state&&!S){
+S=normalize(roomData.state);
+me=S.players.findIndex(p=>p.uid===uid);
+if(me<0){status("Match is full.");return}
+openGame();
+}else if(roomData.state&&!host){
+S=normalize(roomData.state);
+}
+},e=>status(e.message));
+}
+window.createRoom=async()=>{
+try{
+await connect();online=true;host=true;
+room=Math.random().toString(36).slice(2,8).toUpperCase();
+await set(ref(db,"rooms/"+room),{host:uid,mode:$("mode").value,members:{[uid]:true},created:Date.now()});
+$("waiting").classList.remove("hidden");
+$("roomLabel").textContent="Room: "+room;
+status("Share this code with your cousin.");
+watchRoom();
+}catch(e){status(e.message)}
+};
+window.joinRoom=async()=>{
+try{
+await connect();online=true;host=false;
+room=$("roomInput").value.trim().toUpperCase();
+const r=ref(db,"rooms/"+room);
+const snap=await get(r);
+if(!snap.exists())throw Error("Room not found.");
+if(snap.val().state)throw Error("Match already started.");
+const result=await runTransaction(ref(db,"rooms/"+room+"/members"),m=>{
+m=m||{};
+if(Object.keys(m).length>=2&&!m[uid])return;
+m[uid]=true;return m;
+});
+if(!result.committed)throw Error("Room is full.");
+status("Joined! Waiting for the host.");
+watchRoom();
+}catch(e){status(e.message)}
+};
+window.launchOnline=async()=>{
+if(!host||!roomData)return;
+try{
+const guest=Object.keys(roomData.members||{}).find(x=>x!==uid);
+if(!guest){status("Wait for your cousin to join.");return}
+const ids=roomData.mode==="coop"?[uid,"",guest]:[uid,guest];
+S=makeGame(roomData.mode,ids);
+me=0;
+await set(ref(db,"rooms/"+room+"/state"),S);
+onValue(ref(db,"rooms/"+room+"/actions"),snap=>{
+const actions=snap.val()||{};
+for(const [key,a] of Object.entries(actions)){
+const p=S.players.find(x=>x.uid===a.uid);
+if(p&&p.id!==0)act(p.id,a.kind,a.value);
+remove(ref(db,"rooms/"+room+"/actions/"+key)).catch(console.error);
+}
+});
+openGame();
+}catch(e){S=null;status(e.message)}
+};
+function command(kind,value){
+if(!S)return;
+if(online&&!host){
+push(ref(db,"rooms/"+room+"/actions"),{uid,kind,value}).catch(e=>msg(e.message));
+}else act(me,kind,value);
+dirty=true;
+}
+window.cmd=command;
+function pay(p,f=0,w=0,g=0){
+if(p.food<f||p.wood<w||p.gold<g)return false;
+p.food-=f;p.wood-=w;p.gold-=g;return true;
+}
+function claimInfo(p,i){
+const d=Math.min(distance(p.home,i),...p.outposts.map(o=>distance(o,i)+1));
+const k=Math.min(3,Math.max(0,d-1));
+return {d,t:[8,15,25,40][k],w:[40,75,125,200][k],g:[15,30,60,100][k],n:[2,4,6,10][k],risk:[.05,.1,.2,.3][k]};
+}
+function act(id,kind,v){
+if(!S||S.winner!==null)return;
+const p=S.players[id];if(!p||p.dead)return;
+const fail=s=>{if(id===me)msg(s)};
+if(kind==="train"){
+const u=units[v];if(!u)return;
+if(p.level<(u.level||1))return fail("Upgrade your castle first.");
+if(v!=="sword"&&!p.barracks)return fail("Build a barracks first.");
+if(count(p)+p.train.length>=cap(p)||p.train.length>=8)return fail("Army or queue full.");
+if(!pay(p,u.f,0,u.g))return fail("Not enough resources.");
+p.train.push({type:v,left:u.t*(1-Math.min(.3,(land(p)-1)*.02))});
+}
+if(kind==="build"){
+const b=buildings[v];if(!b||p.build.length>=8)return;
+if(v==="upgrade"&&p.level>=3)return;
+if(v==="wall"&&p.wall>0)return fail("Walls already built.");
+if(["wall","upgrade"].includes(v)&&p.build.some(x=>x.type===v))return;
+if(!pay(p,b.f||0,b.w,b.g))return fail("Not enough resources.");
+p.build.push({type:v,left:b.t});
+}
+if(kind==="claim"){
+const t=S.tiles[v];if(!t||t.owner!==-1)return fail("Choose unclaimed land.");
+if(t.type==="stronghold"&&S.t<300)return fail("Stronghold unlocks at 5:00.");
+if(!S.tiles.some((x,i)=>x.owner===id&&distance(i,v)===1))return fail("Connect your territory first.");
+if(S.players.some(x=>x.exp.some(e=>e.tile===v)))return fail("An expedition is already heading there.");
+const c=claimInfo(p,v);
+if(p.exp.length>=Math.min(4,1+Math.floor((land(p)-1)/5)))return fail("Expedition limit reached.");
+if(count(p)<c.n)return fail("Not enough soldiers.");
+if(!pay(p,0,c.w,c.g))return fail("Not enough resources.");
+p.exp.push({tile:v,left:c.t,troops:p.army.splice(0,c.n),risk:c.risk});
+}
+if(kind==="outpost"){
+if(S.tiles[v]?.owner!==id||p.outposts.includes(v))return;
+if(pay(p,0,150,75))p.outposts.push(v);
+}
+if(kind==="scout"){
+if(!S.tiles[v])return;
+if(pay(p,0,0,25))p.scouts.push(v);
+}
+if(kind==="caravan"){
+if(!S.players[v]||v===id||!allies(id,v)||S.players[v].dead)return;
+if(pay(p,0,100,0))S.caravans.push({from:id,to:v,left:15});
+}
+if(kind==="attack"){
+if(S.battle||S.t<120)return fail("Sieges unlock after the Great Battle.");
+if(!S.players[v]||S.players[v].dead||allies(id,v)||!count(p))return;
+startBattle([id,v],false,id,v);
+}
+if(kind==="rally"&&S.battle&&p.cooldown<=0){
+p.rally=8;p.cooldown=30;
+}
+if(kind==="retreat"&&S.battle&&!S.battle.great&&S.battle.attacker===id)finishBattle(S.battle.defender);
+if(kind==="reinforce"&&S.battle&&!S.battle.great&&S.battle.participants.includes(id)){
+const side=id===S.battle.attacker?0:1;
+deploy(p,S.battle,side);
+}
+if(kind==="order"&&S.battle){
+if(!["hold","advance"].includes(v))return;
+for(const u of S.battle.units)if(u.owner===id)u.hold=v==="hold";
+}
+if(kind==="move"&&S.battle&&v&&Number.isFinite(v.x)&&Number.isFinite(v.y)){
+for(const u of S.battle.units)if(u.owner===id){u.tx=Math.max(15,Math.min(785,v.x+random(-35,35)));u.ty=Math.max(15,Math.min(495,v.y+random(-35,35)));u.hold=false}
+}
+dirty=true;
+}
+function deploy(p,b,side){
+p.army.splice(0).forEach((type,i)=>{
+const u=units[type];
+const positions=[[90,255],[710,255],[400,65],[400,445]];
+const [x,y]=positions[side%4];
+b.units.push({type,owner:p.id,hp:u.hp,x:x+random(-40,40),y:y+random(-95,95),cd:random(0,.8),hold:false});
+});
+}
+function startBattle(ids,great,attacker=-1,defender=-1){
+const b={id:String(Date.now()),great,attacker,defender,participants:ids,units:[],left:great?60:100};
+S.battle=b;
+ids.forEach((id,i)=>deploy(S.players[id],b,i));
+log(great?"The Great Battle has begun!":names[attacker]+" is besieging "+names[defender]);
+}
+function finishBattle(winner=-1){
+const b=S.battle;if(!b)return;
+for(const u of b.units)if(u.hp>0&&!S.players[u.owner].dead)S.players[u.owner].army.push(u.type);
+if(b.great){
+if(winner>=0){
+const team=S.players[winner].team;
+for(const p of S.players)if(p.team===team&&!p.dead){p.food+=200;p.wood+=200;p.gold+=200}
+log(names[winner]+"'s side wins the Great Battle!");
+}else log("The Great Battle ended in a draw.");
+}else if(winner===b.attacker&&S.players[b.defender].hp<=0){
+const loser=S.players[b.defender];
+loser.dead=true;loser.army=[];loser.train=[];loser.build=[];loser.exp=[];
+for(const t of S.tiles)if(t.owner===loser.id)t.owner=winner;
+log(names[loser.id]+" has fallen!");
+}else log("The siege has ended.");
+S.battle=null;dirty=true;
+const alive=S.players.filter(p=>!p.dead);
+if(new Set(alive.map(p=>p.team)).size===1)S.winner=alive[0].team;
+}
+function battleTick(dt){
+const b=S.battle;if(!b)return;
+b.left-=dt;
+const alive=b.units.filter(u=>u.hp>0);
+for(const u of alive){
+if(u.hp<=0)continue;
+const spec=units[u.type],p=S.players[u.owner];
+u.cd-=dt;
+if(u.tx!==undefined){
+const dx=u.tx-u.x,dy=u.ty-u.y,d=Math.hypot(dx,dy);
+if(d>8){u.x+=dx/d*Math.min(d,spec.speed*dt);u.y+=dy/d*Math.min(d,spec.speed*dt);continue}
+delete u.tx;delete u.ty;
+}
+let target=null,best=Infinity;
+for(const e of alive)if(e.hp>0&&!allies(u.owner,e.owner)){
+const d=Math.hypot(e.x-u.x,e.y-u.y);
+if(d<best){best=d;target=e}
+}
+let structure=false;
+if(!target&&!b.great&&u.owner===b.attacker){
+target={x:700,y:255};best=Math.hypot(target.x-u.x,target.y-u.y);structure=true;
+}
+if(!target)continue;
+if(best>spec.range){
+if(!u.hold){u.x+=(target.x-u.x)/best*spec.speed*dt;u.y+=(target.y-u.y)/best*spec.speed*dt}
+}else if(u.cd<=0){
+u.cd=1;
+let dmg=spec.dmg*(p.rally>0?1.35:1);
+if(structure){
+const defender=S.players[b.defender];
+if(u.type==="catapult")dmg*=2;
+if(defender.wall>0)defender.wall=Math.max(0,defender.wall-dmg);
+else defender.hp=Math.max(0,defender.hp-dmg);
+}else{
+if(u.type==="spear"&&target.type==="knight")dmg*=2;
+if(u.type==="knight"&&target.type==="archer")dmg*=1.4;
+if(u.type==="catapult")dmg*=.45;
+target.hp-=dmg;
+}
+}
+}
+if(!b.great){
+const d=S.players[b.defender];
+for(const u of alive)if(u.owner===b.attacker&&u.x>520)u.hp-=d.tower*2.5*dt;
+if(d.hp<=0){finishBattle(b.attacker);return}
+if(!alive.some(u=>u.owner===b.attacker&&u.hp>0)){finishBattle(b.defender);return}
+}
+b.units=b.units.filter(u=>u.hp>0);
+const teams=new Set(b.units.map(u=>S.players[u.owner].team));
+if(b.great&&(teams.size<=1||b.left<=0)){
+const scores={};
+for(const u of b.units){const t=S.players[u.owner].team;scores[t]=(scores[t]||0)+u.hp}
+const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
+const win=ranked.length&&(!ranked[1]||ranked[0][1]>ranked[1][1])?S.players.find(p=>p.team===Number(ranked[0][0])).id:-1;
+finishBattle(win);
+}else if(b.left<=0)finishBattle(b.defender);
+}
+function tick(dt){
+if(!S||S.winner!==null)return;
+S.t+=dt;
+for(const p of S.players){
+if(p.dead)continue;
+const l=land(p);
+p.food=Math.max(0,p.food+dt*(5+p.farm*4+l*2-Math.floor(count(p)/10)));
+p.wood+=dt*(4+p.mill*5+l*2);
+p.gold+=dt*(2+p.mine*4+l);
+for(const t of S.tiles)if(t.owner===p.id){
+if(t.type==="gold")p.gold+=dt*15;
+if(t.type==="ruins")p.gold+=dt*8;
+if(t.type==="forest")p.wood+=dt*4;
+if(t.type==="stronghold")p.gold+=dt*(S.t>=480?35:20);
+}
+p.rally=Math.max(0,p.rally-dt);p.cooldown=Math.max(0,p.cooldown-dt);
+if(p.train.length){
+p.train[0].left-=dt;
+if(p.train[0].left<=0)p.army.push(p.train.shift().type);
+}
+if(p.build.length){
+p.build[0].left-=dt;
+if(p.build[0].left<=0){
+const b=p.build.shift().type;
+if(b==="upgrade"){p.level++;p.hp+=600}
+else if(b==="wall")p.wall=2000;
+else p[b]++;
+}
+}
+for(const e of p.exp)e.left-=dt;
+for(const e of p.exp.filter(e=>e.left<=0)){
+if(S.tiles[e.tile].owner===-1){
+S.tiles[e.tile].owner=p.id;
+if(S.tiles[e.tile].type==="ruins")p.gold+=100;
+if(Math.random()<e.risk)e.troops.splice(0,Math.random()<.5?1:2);
+log(names[p.id]+" claimed new territory.");
+}
+p.army.push(...e.troops);
+}
+p.exp=p.exp.filter(e=>e.left>0);
+}
+for(const c of S.caravans){
+c.left-=dt;
+if(c.left<=0&&Math.random()>.15)S.players[c.to].wood+=100;
+}
+S.caravans=S.caravans.filter(c=>c.left>0);
+if(S.t>=120&&!S.great){
+S.great=true;
+for(const p of S.players){for(const e of p.exp)p.army.push(...e.troops);p.exp=[]}
+startBattle(S.players.filter(p=>!p.dead).map(p=>p.id),true);
+}
+battleTick(dt);
+}
+function ai(){
+if(!S||S.winner!==null)return;
+for(const p of S.players){
+if(p.uid||p.dead)continue;
+if(!p.barracks&&!p.build.some(x=>x.type==="barracks"))act(p.id,"build","barracks");
+else if(p.farm<3&&Math.random()<.4)act(p.id,"build","farm");
+else if(p.level<3&&S.t>35&&Math.random()<.3)act(p.id,"build","upgrade");
+else if(!p.wall&&S.t>50&&Math.random()<.4)act(p.id,"build","wall");
+else if(p.tower<3&&Math.random()<.25)act(p.id,"build","tower");
+const choices=Object.keys(units).filter(k=>(units[k].level||1)<=p.level&&(p.barracks||k==="sword"));
+act(p.id,"train",choices[Math.floor(Math.random()*choices.length)]);
+const available=S.tiles.map((t,i)=>i).filter(i=>S.tiles[i].owner===-1&&S.tiles.some((t,j)=>t.owner===p.id&&distance(i,j)===1)).sort((a,b)=>distance(p.home,a)-distance(p.home,b));
+if(available.length)act(p.id,"claim",available[0]);
+if(S.battle&&S.battle.participants.includes(p.id)){
+act(p.id,"rally",0);
+if(!S.battle.great)act(p.id,"reinforce",0);
+}
+if(S.t>180&&!S.battle&&count(p)>12&&Math.random()<.18){
+const enemies=S.players.filter(e=>!e.dead&&!allies(p.id,e.id));
+if(enemies.length)act(p.id,"attack",enemies[Math.floor(Math.random()*enemies.length)].id);
+}
+}
+}
+window.screen=s=>{view=s;dirty=true;renderUI()};
+function btn(title,sub,action,value){
+return `<button onclick='cmd("${action}",${JSON.stringify(value)})'><strong>${title}</strong>${sub}</button>`;
+}
+function renderUI(){
+if(!S||me<0)return;
+const p=S.players[me],b=S.battle;
+$("kingdomName").textContent=names[me]+" · Level "+p.level;
+$("stats").innerHTML=`<span>🌾 ${Math.floor(p.food)}</span><span>🪵 ${Math.floor(p.wood)}</span><span>🪙 ${Math.floor(p.gold)}</span><span>⚔ ${count(p)}/${cap(p)}</span><span>🗺 ${land(p)} land</span>`;
+$("clock").textContent=b?`${b.great?"GREAT BATTLE":"SIEGE"} · ${time(Math.max(0,b.left))}`:!S.great?"Great Battle in "+time(Math.max(0,120-S.t)):"Match time "+time(S.t);
+for(const v of ["base","world","battle"])$("nav"+v).classList.toggle("active",v===view);
+if(S.winner!==null){
+$("controls").innerHTML=`<h1>${S.winner===p.team?"Victory!":"Defeat"}</h1><button onclick="location.reload()">Play Again</button>`;return;
+}
+let html="";
+if(view==="base"){
+html="<h2>Recruit Your Army</h2><div class='cards'>";
+for(const [k,u] of Object.entries(units))html+=btn(u.icon+" "+u.name,`${u.f} food · ${u.g} gold<br>${u.t}s${u.level?" · Lv "+u.level:""}`,"train",k);
+html+="</div><div class='panel'>Training: "+p.train.map(x=>units[x.type].name).join(" → ")+"</div>";
+html+="<h2>Build Your Kingdom</h2><div class='cards'>";
+for(const [k,u] of Object.entries(buildings))html+=btn(u.icon+" "+u.name,`${u.w} wood · ${u.g} gold${u.f?" · "+u.f+" food":""}<br>${u.t}s`,"build",k);
+html+="</div><div class='panel'>Construction: "+p.build.map(x=>buildings[x.type].name).join(" → ")+"</div>";
+for(const a of S.players)if(a.id!==me&&allies(me,a.id))html+=btn("Send ally supplies","100 wood · 15s","caravan",a.id);
+}
+if(view==="world"){
+html="<h2>Expand Your Empire</h2><p>Tap a territory on the map.</p>";
+if(selected>=0){
+const t=S.tiles[selected],c=claimInfo(p,selected);
+html+=`<div class='panel'><h2>${t.type.toUpperCase()}</h2><p>Distance: ${c.d} · Owner: ${t.owner<0?"Unclaimed":names[t.owner]}</p>`;
+if(t.owner===-1)html+=btn("Claim territory",`${c.w} wood · ${c.g} gold<br>${c.n} troops · ${c.t}s · ${c.risk*100}% casualty risk`,"claim",selected);
+if(t.owner===me)html+=btn("Build Outpost","150 wood · 75 gold","outpost",selected);
+html+=btn("Scout","25 gold","scout",selected)+"</div>";
+}
+for(const e of p.exp)html+=`<div class='panel'>Expedition: ${Math.ceil(e.left)} seconds remaining</div>`;
+}
+if(view==="battle"){
+if(b){
+html="<h2>"+(b.great?"The Great Battle":"Castle Siege")+"</h2><p>Tap the battlefield to move your troops.</p><div class='cards'>";
+html+=btn("👑 Royal Rally","+35% damage · "+Math.ceil(p.cooldown)+"s cooldown","rally",0);
+html+=btn("Hold Position","","order","hold")+btn("Advance","","order","advance");
+if(!b.great)html+=btn("Reinforce","","reinforce",0)+btn("Retreat","","retreat",0);
+html+="</div>";
+}else{
+html="<h2>Attack Enemy Kingdoms</h2><div class='cards'>";
+for(const e of S.players)if(!e.dead&&!allies(me,e.id))html+=btn(names[e.id],`Castle HP: ${Math.ceil(e.hp)}`,"attack",e.id);
+html+="</div>";
+}
+}
+$("controls").innerHTML=html;
+$("log").innerHTML=S.logs.join("<br>");
+dirty=false;
+}
+function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
+function ellipse(x,y,rx,ry,c){ctx.fillStyle=c;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill()}
+function poly(points,c){ctx.fillStyle=c;ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fill()}
+function line(x,y,a,b,c,w=2){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(a,b);ctx.stroke()}
+function text(s,x,y,size=15,c="#fff4d5"){ctx.font=`bold ${size}px Georgia`;ctx.textAlign="center";ctx.fillStyle=c;ctx.fillText(s,x,y)}
+function grass(){
+rect(0,0,800,510,"#71974c");
+for(let i=0;i<240;i++){
+const x=(i*137.51)%800,y=(i*91.37)%510;
+line(x,y,x+3,y-6,i%2?"#8bac5c":"#5b803e",1.5);
+}
+}
+function tree(x,y,s=1){
+ellipse(x,y+5,20*s,8*s,"#405d37");
+rect(x-4*s,y-30*s,8*s,35*s,"#74502c");
+poly([[x-25*s,y-10*s],[x,y-66*s],[x+25*s,y-10*s]],"#315b39");
+poly([[x-19*s,y-29*s],[x,y-78*s],[x+19*s,y-29*s]],"#477c43");
+}
+function tower(x,y,s,c){
+ellipse(x,y+6*s,25*s,10*s,"#0003");
+rect(x-20*s,y-85*s,40*s,85*s,"#b7b5a2");
+rect(x+9*s,y-85*s,11*s,85*s,"#858d83");
+for(let j=0;j<6;j++)line(x-20*s,y-j*13*s,x+20*s,y-j*13*s,"#8c9187",1);
+poly([[x-27*s,y-83*s],[x,y-122*s],[x+27*s,y-83*s]],c);
+rect(x-4*s,y-60*s,8*s,17*s,"#3b4648");
+}
+function castle(x,y,s,p){
+const c=colors[p.id];
+ellipse(x,y+12*s,115*s,28*s,"#0003");
+rect(x-65*s,y-105*s,130*s,105*s,"#c4c2ae");
+rect(x+40*s,y-105*s,25*s,105*s,"#91988b");
+for(let j=0;j<7;j++)line(x-65*s,y-j*15*s,x+65*s,y-j*15*s,"#9a9f92",1);
+for(let j=0;j<5;j++)rect(x-65*s+j*28*s,y-118*s,18*s,18*s,"#c4c2ae");
+tower(x-75*s,y,s,c);tower(x+75*s,y,s,c);
+if(p.level>=2)tower(x,y-75*s,s*.85,c);
+if(p.level>=3){tower(x-40*s,y-65*s,s*.6,c);tower(x+40*s,y-65*s,s*.6,c)}
+rect(x-19*s,y-44*s,38*s,44*s,"#65452b");
+ellipse(x,y-44*s,19*s,16*s,"#65452b");
+for(let j=-12;j<=12;j+=8)line(x+j*s,y-44*s,x+j*s,y,"#9a7244",2);
+line(x,y-120*s,x,y-165*s,"#3c392e",3);
+poly([[x,y-165*s],[x+38*s,y-157*s],[x,y-142*s]],c);
+}
+function soldier(x,y,type,owner,scale=1,hp=100,animate=true){
+ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+const c=colors[owner],walk=animate?Math.sin(Date.now()/115+x)*3:0;
+ellipse(0,9,12,5,"#0003");
+if(type==="catapult"){
+rect(-15,-5,30,9,"#79512c");
+ellipse(-11,5,7,7,"#49351f");ellipse(11,5,7,7,"#49351f");
+line(-8,0,12,-25,"#a57a40",5);ellipse(13,-26,6,6,"#686c66");
+}else{
+if(type==="knight"){
+ellipse(0,0,18,10,"#70472c");ellipse(15,-12,7,10,"#70472c");
+for(const k of [-12,10])line(k,4,k+walk,15,"#54351f",4);
+ctx.translate(0,-15);
+}
+line(-5,0,-6+walk,10,"#424b51",5);
+line(5,0,6-walk,10,"#424b51",5);
+rect(-9,-17,18,19,"#aeb9bc");
+rect(-7,-15,14,9,c);
+ellipse(0,-24,8,9,"#c6d0d1");
+rect(-7,-25,14,5,"#707c84");
+rect(-5,-22,10,4,"#edc29b");
+rect(-4,-22,2,2,"#282b2b");rect(3,-22,2,2,"#282b2b");
+if(type==="archer"){
+ctx.strokeStyle="#704b2d";ctx.lineWidth=3;ctx.beginPath();ctx.arc(12,-9,12,-Math.PI/2,Math.PI/2);ctx.stroke();
+line(12,-21,12,3,"#f1dbb1",1);
+}else{
+line(9,-8,15,-12,"#b7c0c2",5);
+line(15,-12,20,type==="spear"?-45:-29,"#e2e9e9",3);
+line(11,-13,20,-10,"#e4b65e",3);
+poly([[-15,-15],[-3,-15],[-3,-2],[-9,4],[-15,-2]],c);
+line(-9,-13,-9,0,"#e4c77c",2);
+}
+}
+if(hp<units[type].hp){
+rect(-12,-38,24,3,"#512f2b");rect(-12,-38,24*Math.max(0,hp/units[type].hp),3,"#75d75e");
+}
+ctx.restore();
+}
+function baseDraw(p){
+grass();
+for(let i=0;i<18;i++)tree(25+i*45,65+(i%3)*12,.8);
+rect(365,200,70,310,"#b6a077");
+if(p.wall){
+ctx.strokeStyle="#a8aaa0";ctx.lineWidth=19;ctx.strokeRect(130,100,540,350);
+for(const x of [130,670])for(const y of [110,450])tower(x,y,.65,colors[me]);
+rect(370,435,60,25,"#674b30");
+}
+castle(400,255,1.1,p);
+for(let i=0;i<Math.min(p.farm,6);i++){
+const x=165+(i%2)*70,y=170+Math.floor(i/2)*80;
+rect(x,y,58,48,"#8b653b");
+for(let j=0;j<5;j++)rect(x+5+j*10,y+4,4,40,"#e3c25b");
+}
+for(let i=0;i<Math.min(p.mill+p.mine+p.barracks,8);i++){
+const x=525+(i%2)*65,y=170+Math.floor(i/2)*65;
+rect(x,y,50,35,"#c5ab7b");
+poly([[x-5,y],[x+25,y-25],[x+55,y]],"#78482d");
+rect(x+19,y+17,12,18,"#55402b");
+}
+for(let i=0;i<Math.min(p.tower,4);i++)tower(200+i*130,410,.55,colors[me]);
+p.army.slice(0,100).forEach((u,i)=>soldier(225+(i%12)*31,300+Math.floor(i/12)*21,u,me,.7,units[u].hp,false));
+text(names[me],400,32,23);
+text("Castle HP "+Math.ceil(p.hp)+(p.wall?" · Wall "+Math.ceil(p.wall):""),400,55,14);
+}
+const tw=66,th=52,ox=103,oy=25;
+function worldDraw(p){
+rect(0,0,800,510,"#284b3b");
+for(let i=0;i<81;i++){
+const t=S.tiles[i],x=ox+(i%9)*tw,y=oy+Math.floor(i/9)*th;
+const visible=S.tiles.some((a,j)=>a.owner===me&&distance(i,j)<=2)||p.scouts.some(j=>distance(i,j)<=2);
+rect(x+1,y+1,tw-2,th-2,visible?(t.owner>=0?colors[t.owner]:i%2?"#739650":"#648c48"):"#34463d");
+if(visible){
+const icon=t.type==="stronghold"?"🏰":t.type==="gold"?"🪙":t.type==="ruins"?"🏛":t.type==="forest"?"🌲":"";
+text(icon,x+tw/2,y+32,23);
+if(S.players.some(a=>a.home===i))text("🏰",x+tw/2,y+34,27);
+if(p.outposts.includes(i))text("⚑",x+48,y+15,17);
+}
+if(selected===i){ctx.strokeStyle="#ffe18b";ctx.lineWidth=3;ctx.strokeRect(x+2,y+2,tw-4,th-4)}
+for(const e of p.exp)if(e.tile===i)text("⌛",x+tw/2,y+30,22);
+}
+}
+function battleDraw(){
+grass();
+for(let i=0;i<10;i++){tree(i*90,55,.65);tree(i*90+20,505,.55)}
+const b=S.battle;
+if(!b){text("Prepare your army for war",400,250,25);return}
+if(!b.great){
+const p=S.players[b.defender];
+castle(710,280,.6,p);
+if(p.wall>0){rect(600,120,16,270,"#a8aaa0");tower(608,140,.5,colors[p.id]);tower(608,390,.5,colors[p.id])}
+}
+for(const u of [...b.units].sort((a,b)=>a.y-b.y))soldier(u.x,u.y,u.type,u.owner,.8,u.hp);
+text(b.great?"THE GREAT BATTLE":"CASTLE SIEGE",400,28,23);
+text(time(Math.max(0,b.left)),400,50,18);
+}
+canvas.addEventListener("pointerdown",e=>{
+if(!S)return;
+const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*800/r.width,y=(e.clientY-r.top)*510/r.height;
+if(view==="world"){
+const a=Math.floor((x-ox)/tw),b=Math.floor((y-oy)/th);
+if(a>=0&&a<9&&b>=0&&b<9){selected=b*9+a;dirty=true;renderUI()}
+}else if(view==="battle"&&S.battle)command("move",{x,y});
+});
+setInterval(()=>{if(S&&host)ai()},2000);
+setInterval(()=>{
+if(!S||!host)return;
+tick(.2);
+if(online&&Date.now()-lastSync>600){
+lastSync=Date.now();
+set(ref(db,"rooms/"+room+"/state"),S).catch(e=>msg("Sync: "+e.message));
+}
+},200);
+function frame(){
+requestAnimationFrame(frame);
+if(!S||me<0)return;
+const b=S.battle;
+if(b&&b.id!==lastBattle){
+lastBattle=b.id;
+if(b.participants.includes(me)){view="battle";dirty=true;msg(b.great?"The Great Battle has begun!":"Prepare for combat!")}
+}
+if(view==="base")baseDraw(S.players[me]);
+else if(view==="world")worldDraw(S.players[me]);
+else battleDraw();
+if(dirty||Date.now()-lastUI>800){lastUI=Date.now();renderUI()}
+if(Date.now()>noticeUntil)$("notice").textContent="";
+}
+frame();
+</script>
+</body>
+</html>
