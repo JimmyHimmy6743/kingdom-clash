@@ -152,6 +152,8 @@ return {mode,players,tiles,t:0,great:false,battle:null,winner:null,logs:["Your e
 }
 function normalize(s){
 if(!s)return s;
+s.winner=s.winner??null;
+s.battle=s.battle??null;
 s.logs=s.logs||[];s.caravans=s.caravans||[];
 for(const p of s.players)
 for(const k of ["army","train","build","exp","outposts","scouts"])p[k]=p[k]||[];
